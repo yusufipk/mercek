@@ -364,8 +364,11 @@ export async function flattenNode(id: string): Promise<Canvas> {
 
 // ---------------------------------------------------------------- history
 
-function touchProject(p: Project): Project {
-  return { ...p, updated: Date.now() };
+function applyChange(change: (p: Project) => Project) {
+  const p = project.value;
+  if (!p) return;
+  project.value = change(p);
+  persist.saveProjectSoon(p.id, change);
 }
 
 export const currentNode = computed<VNode | null>(() => {
@@ -449,15 +452,15 @@ async function doCommit(label: string, kind: VNode['kind'], credits?: number): P
     return;
   }
   if (project.value?.id !== p.id) return;
-  const node: VNode = { id: uid(), parent: project.value.current, label, kind, at: Date.now(), doc: snapshot, thumb: thumbnail(flat), credits };
+  // Even if another tab has advanced, the edit belongs to the version we saw.
+  const parent = project.value.current;
+  const node: VNode = { id: uid(), parent, label, kind, at: Date.now(), doc: snapshot, thumb: thumbnail(flat), credits };
   flatCache.set(node.id, flat);
   if (flatCache.size > 6) flatCache.delete(flatCache.keys().next().value!);
   batch(() => {
-    const now = project.value!;
-    project.value = touchProject({ ...now, nodes: { ...now.nodes, [node.id]: node }, current: node.id, redo: { ...now.redo, [now.current]: node.id } });
+    updateProject((now) => ({ ...now, nodes: { ...now.nodes, [node.id]: node }, current: node.id, redo: { ...now.redo, [parent]: node.id } }));
     dirty.value = false;
   });
-  persist.saveProjectSoon(() => project.value);
 }
 
 let coalesceKey = '';
@@ -487,19 +490,22 @@ export function flushCommit(): Promise<void> {
   return commit(pendingLabel);
 }
 
+function visit(node: VNode, path: Project['redo'] = {}) {
+  batch(() => {
+    applyChange((p) => ({ ...p, current: node.id, redo: { ...p.redo, ...path } }));
+    setLive(node.doc);
+  });
+}
+
 export async function goTo(id: string) {
   if (locked.value) return;
   await flushCommit();
   const p = project.value;
   if (!p || !p.nodes[id]) return;
   // Point redo along the path to this version so Ctrl+Shift+Z walks the same branch.
-  const redo = { ...p.redo };
+  const redo: Project['redo'] = {};
   for (let n = p.nodes[id]; n.parent; n = p.nodes[n.parent]) redo[n.parent] = n.id;
-  batch(() => {
-    project.value = { ...p, current: id, redo };
-    setLive(p.nodes[id].doc);
-  });
-  persist.saveProjectSoon(() => project.value);
+  visit(p.nodes[id], redo);
 }
 
 // ---------------------------------------------------------------- selection history
@@ -575,11 +581,7 @@ export async function undo() {
   if (!p || !n) return;
   if (dirty.value) return setLive(n.doc);
   if (!n.parent) return;
-  batch(() => {
-    project.value = { ...p, current: n.parent!, redo: { ...p.redo, [n.parent!]: n.id } };
-    setLive(p.nodes[n.parent!].doc);
-  });
-  persist.saveProjectSoon(() => project.value);
+  visit(p.nodes[n.parent], { [n.parent]: n.id });
 }
 
 export async function redo() {
@@ -589,11 +591,7 @@ export async function redo() {
   if (!p) return;
   const next = p.redo[p.current] ?? children.value[p.current]?.at(-1);
   if (!next || !p.nodes[next]) return;
-  batch(() => {
-    project.value = { ...p, current: next };
-    setLive(p.nodes[next].doc);
-  });
-  persist.saveProjectSoon(() => project.value);
+  visit(p.nodes[next]);
 }
 
 export const canUndo = computed(() => !!currentNode.value?.parent || dirty.value || selPast.value.length > 0);
@@ -604,11 +602,11 @@ export const canRedo = computed(() => {
 
 // ---------------------------------------------------------------- documents
 
+/** Runs now for the editor and later on the latest stored project. Capture
+ * the user's choice before calling, since the event will be gone by then. */
 export function updateProject(fn: (p: Project) => Project) {
-  const p = project.value;
-  if (!p) return;
-  project.value = touchProject(fn(p));
-  persist.saveProjectSoon(() => project.value);
+  const updated = Date.now();
+  applyChange((p) => ({ ...fn(p), updated: Math.max(p.updated, updated) }));
 }
 
 /** Starts a project from one image. The first version is the original and is never overwritten. */
@@ -627,7 +625,7 @@ export async function newProject(name: string, canvas: Canvas, source: { blob?: 
     activeLayer.value = layer.id;
   });
   fitView();
-  persist.saveProjectSoon(() => project.value, 0);
+  persist.createProject(p);
 }
 
 export async function openProject(id: string): Promise<boolean> {

@@ -19,6 +19,7 @@ export function TopBar() {
   const c = credits.value;
   const zoom = Math.round(view.value.zoom * (window.devicePixelRatio || 1) * 100);
   const centre = () => [viewport.value.w / 2, viewport.value.h / 2] as const;
+  const rename = (name: string) => updateProject((p) => ({ ...p, name }));
   return (
     <header class="topbar">
       <div class="group" {...frozen()}>
@@ -35,7 +36,7 @@ export function TopBar() {
       <div class="group mid">
         {p && (
           <>
-            <input type="text" class="title" value={p.name} aria-label="Proje adı" onChange={(e) => updateProject((pp) => ({ ...pp, name: e.currentTarget.value.trim() || 'Adsız' }))} />
+            <input type="text" class="title" value={p.name} aria-label="Proje adı" onChange={(e) => rename(e.currentTarget.value.trim() || 'Adsız')} />
             <span class="sep" />
             <Btn icon="minus" tip="Uzaklaştır" keys="Ctrl+-" onClick={() => zoomAt(1 / 1.25, ...centre())} />
             <button type="button" class="zoom" data-tip="Gerçek boyut" data-keys="Ctrl+1" onClick={actualSize}>

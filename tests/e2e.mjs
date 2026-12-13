@@ -720,7 +720,10 @@ try {
           const t = db.transaction(['blobs', 'projects']);
           const files = t.objectStore('blobs').getAllKeys();
           const all = t.objectStore('projects').getAll();
-          t.oncomplete = () => (db.close(), resolve({ files: files.result, projects: all.result.map((p) => ({ id: p.id, name: p.name, refs: (p.refs ?? []).map((r) => r.blob), gone: p.goneRefs ?? [] })) }));
+          t.oncomplete = () => (db.close(), resolve({ files: files.result, projects: all.result.map((p) => ({
+            id: p.id, name: p.name, current: p.current, versions: Object.keys(p.nodes).length,
+            refs: (p.refs ?? []).map((r) => r.blob), gone: p.goneRefs ?? [],
+          })) }));
           t.onabort = () => (db.close(), reject(t.error));
         } catch (e) {
           db.close();
@@ -762,6 +765,41 @@ try {
   const left = await storedWhen((s) => !s.projects.some((p) => p.id === owner?.id));
   check('the file of a removed reference goes with its project', !!refKey && stayed && !!left && !left.files.includes(refKey), JSON.stringify({ refKey, stayed, deleted: !!left }));
   await page.keyboard.press('Escape');
+
+  // The second tab knows only the original. Renaming it must leave the first tab's edit in place.
+  const known = new Set((await stored()).projects.map((p) => p.id));
+  await paste();
+  await page.locator('.dialog .btn', { hasText: 'Yeni proje olarak aç' }).click();
+  const freshProject = (s) => s?.projects.find((p) => !known.has(p.id));
+  const original = freshProject(await storedWhen(freshProject));
+  if (!original) throw new Error('The new project was not saved');
+  const other = await ctx.newPage();
+  await other.goto(page.url());
+  await other.locator('.recent button').first().click();
+  await other.waitForSelector('.strip .ver');
+  const opacity = (tab) => tab.locator('input[aria-label="Opaklık"]');
+  await page.keyboard.press('v');
+  await opacity(page).fill('40');
+  const edited = freshProject(await storedWhen((s) => freshProject(s)?.versions === 2));
+  if (!edited) throw new Error('The first edit was not saved');
+  await other.locator('.topbar .title').fill('İkinci sekme');
+  await other.locator('.topbar .title').blur();
+  const renamed = await storedWhen((s) => freshProject(s)?.name === 'İkinci sekme');
+  check('renaming in another tab keeps the latest version', !!renamed && freshProject(renamed).current === edited.current && edited.current !== original.current);
+
+  // An actual edit in that tab makes a sibling of the first edit, not a replacement for it.
+  await opacity(other).fill('70');
+  const branched = await storedWhen((s) => freshProject(s)?.versions === 3);
+  await other.close();
+  await page.reload();
+  await page.locator('.recent button').first().click();
+  await page.waitForSelector('.strip .ver');
+  const branch = page.locator('.strip .branch');
+  check('both edits survive a reload as branches', !!branched && (await branch.count()) === 1 && (await opacity(page).inputValue()) === '70');
+  if (await branch.count()) {
+    await branch.click();
+    check('the edit from the first tab still opens', (await opacity(page).inputValue()) === '40');
+  }
 
   // Light theme and phone width.
   await page.locator('.topbar .btn[aria-label="Açık tema"]').click();

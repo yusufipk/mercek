@@ -77,7 +77,8 @@ export async function loadBlob(key: string): Promise<Blob | undefined> {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-let waiting: Project | null = null;
+type Change = (p: Project) => Project;
+let waiting: { id: string; changes: Change[] } | null = null;
 
 // Project writes go one after another, so one that reads a project first cannot be overtaken by an older copy.
 let writes: Promise<unknown> = Promise.resolve();
@@ -87,34 +88,63 @@ const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
   return run;
 };
 
-function write(p: Project) {
+/** Only a new project writes a whole document from memory. */
+export function createProject(p: Project) {
+  flushSave();
   return inTurn(async () => {
     const db = await open();
     if (!db) return;
     try {
-      await tx(db, 'projects', 'readwrite', (s) => s.put(JSON.parse(JSON.stringify(p))));
+      await tx(db, 'projects', 'readwrite', (s) => s.add(JSON.parse(JSON.stringify(p))));
     } catch {
       storage.value = 'none';
     }
   });
 }
 
+// inTurn orders writes in this tab. The read and the write share a transaction
+// so another tab cannot slip a save between them. A deleted project stays gone.
+function editProject(id: string, change: Change): Promise<string | null> {
+  return inTurn(async () => {
+    const db = await open();
+    if (!db) return null;
+    return new Promise<string | null>((resolve, reject) => {
+      let name: string | null = null;
+      const t = db.transaction('projects', 'readwrite');
+      const store = t.objectStore('projects');
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (!req.result) return;
+        const p = clean(req.result);
+        const next = change(p);
+        if (next !== p) store.put(JSON.parse(JSON.stringify(next)));
+        name = String(next.name ?? '');
+      };
+      t.oncomplete = () => resolve(name);
+      t.onabort = () => reject(t.error);
+    });
+  }).catch(() => {
+    storage.value = 'none';
+    return null;
+  });
+}
+
 /** Writes the project that is waiting to be saved, now. */
 export function flushSave() {
   clearTimeout(timer);
-  const p = waiting;
+  const pending = waiting;
   waiting = null;
-  if (p) write(p);
+  if (pending) editProject(pending.id, (p) => pending.changes.reduce((current, change) => change(current), p));
+  return writes;
 }
 
-/** Saves after a short pause. The project is captured now, so switching projects cannot lose it. */
-export function saveProjectSoon(get: () => Project | null, delay = 800) {
-  const p = get();
-  if (!p) return;
-  if (waiting && waiting.id !== p.id) flushSave();
-  waiting = p;
+/** Apply the changes in order, with one write after the pause. */
+export function saveProjectSoon(id: string, change: Change) {
+  if (waiting && waiting.id !== id) flushSave();
+  waiting ??= { id, changes: [] };
+  waiting.changes.push(change);
   clearTimeout(timer);
-  timer = setTimeout(flushSave, delay);
+  timer = setTimeout(flushSave, 800);
 }
 
 if (typeof window !== 'undefined') {
@@ -188,36 +218,12 @@ export async function listProjects(): Promise<ProjectSummary[]> {
 export function addVideo(id: string, v: VideoItem): Promise<string | null> {
   // A save of that project may still be waiting for its pause; it goes first.
   if (waiting?.id === id) flushSave();
-  return inTurn(async () => {
-    const db = await open();
-    if (!db) return null;
-    // Read and written in one transaction, so nothing else changes the project in between.
-    return new Promise<string | null>((resolve) => {
-      let name: string | null = null;
-      const t = db.transaction('projects', 'readwrite');
-      const store = t.objectStore('projects');
-      const req = store.get(id);
-      req.onsuccess = () => {
-        const p = req.result as Project | undefined;
-        if (!p) return;
-        const videos = Array.isArray(p.videos) ? p.videos : [];
-        if (!videos.some((x) => x?.id === v.id)) store.put(JSON.parse(JSON.stringify({ ...p, videos: [...videos, v], updated: Date.now() })));
-        name = String(p.name ?? '');
-      };
-      t.oncomplete = () => resolve(name);
-      t.onerror = () => resolve(null);
-      t.onabort = () => resolve(null);
-    });
-  });
+  return editProject(id, (p) => p.videos.some((x) => x.id === v.id) ? p : { ...p, videos: [...p.videos, v], updated: Date.now() });
 }
 
 export function renameProject(id: string, name: string) {
-  return inTurn(async () => {
-    const db = await open();
-    const p = await readProject(id);
-    if (!db || !p) return;
-    await tx(db, 'projects', 'readwrite', (s) => s.put({ ...p, name }));
-  });
+  if (waiting?.id === id) flushSave();
+  return editProject(id, (p) => ({ ...p, name }));
 }
 
 export function deleteProject(id: string) {
