@@ -311,6 +311,7 @@ function drawText(ctx: CanvasRenderingContext2D, l: Layer) {
 export function drawLayer(ctx: CanvasRenderingContext2D, l: Layer, bitmap: (key: string | undefined) => Canvas | undefined = peekCanvas): boolean {
   ctx.save();
   ctx.globalAlpha *= l.opacity;
+  if (l.clipToBackdrop) ctx.globalCompositeOperation = 'source-atop';
   ctx.translate(l.x, l.y);
   ctx.rotate((l.rot * Math.PI) / 180);
   ctx.scale(l.scale, l.scale);
@@ -471,10 +472,7 @@ export function commitSoon(label: string, key: string) {
   if (coalesceKey && coalesceKey !== key) flushCommit();
   coalesceKey = key;
   clearTimeout(coalesceTimer);
-  coalesceTimer = setTimeout(() => {
-    coalesceKey = '';
-    commit(label);
-  }, 700);
+  coalesceTimer = setTimeout(flushCommit, 700);
   pendingLabel = label;
 }
 let pendingLabel = '';
@@ -484,7 +482,63 @@ export function flushCommit(): Promise<void> {
   if (!coalesceKey) return inflight;
   clearTimeout(coalesceTimer);
   coalesceKey = '';
-  return commit(pendingLabel);
+  // The typing pause has already debounced this edit. Don't wait through a
+  // second pause before sending the finished version to IndexedDB.
+  return commit(pendingLabel).then(() => {
+    if (!coalesceKey) pendingLabel = '';
+    persist.flushSave();
+  });
+}
+
+// A reload can tear down the page before the thumbnail and IndexedDB write
+// finish. Keep just the live document (bitmap keys, no pixels) in this tab.
+const draftKey = (id: string) => 'mercek:pending:' + id;
+
+function rememberEdit() {
+  const p = project.value;
+  const label = editingText.value ? 'Metin düzenlendi' : pendingLabel;
+  if (!p || !doc.value || !dirty.value || locked.value || !label) return;
+  try {
+    sessionStorage.setItem(draftKey(p.id), JSON.stringify({ parent: p.current, doc: doc.value, label }));
+  } catch {
+    // Storage may be unavailable in an embedded frame.
+  }
+}
+
+function takeEdit(p: Project): { label: string; doc: Doc } | null {
+  try {
+    const key = draftKey(p.id);
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    sessionStorage.removeItem(key);
+    const saved = JSON.parse(raw);
+    // Never replay a draft over a newer version or a different branch.
+    if (saved.parent !== p.current || typeof saved.label !== 'string') return null;
+    const base = p.nodes[p.current].doc;
+    if (saved.doc?.w !== base.w || saved.doc?.h !== base.h || !Array.isArray(saved.doc.layers)) return null;
+    if (saved.doc.layers.length !== base.layers.length) return null;
+    for (const [i, layer] of base.layers.entries()) {
+      const next = saved.doc.layers[i];
+      if (next.id !== layer.id || next.kind !== layer.kind || next.blob !== layer.blob) return null;
+      if (next.remote) next.remote = layer.remote;
+    }
+    return saved;
+  } catch {
+    // A missing or malformed draft must not prevent opening the project.
+  }
+  return null;
+}
+
+if (typeof window !== 'undefined') {
+  const saveNow = () => {
+    const pending = editingText.value && dirty.value && !locked.value ? commit('Metin düzenlendi') : flushCommit();
+    void pending.then(persist.flushSave, persist.flushSave);
+  };
+  window.addEventListener('pagehide', (event) => {
+    if (!event.persisted) rememberEdit();
+    saveNow();
+  });
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && saveNow());
 }
 
 export async function goTo(id: string) {
@@ -636,13 +690,19 @@ export async function openProject(id: string): Promise<boolean> {
   persist.flushSave();
   const p = await persist.loadProject(id);
   if (!p || !p.nodes[p.current]) return false;
+  const edit = takeEdit(p);
+  const restored = edit?.doc ?? p.nodes[p.current].doc;
   batch(() => {
     project.value = p;
     selection.value = null;
     compare.value = { mode: 'off', a: p.root, split: 0.5, peek: false };
-    setLive(p.nodes[p.current].doc);
+    setLive(restored);
   });
-  await loadBitmaps(p.nodes[p.current].doc).catch(() => toast('Bu projenin bazı görselleri bulunamadı.', 'error'));
+  await loadBitmaps(restored).catch(() => toast('Bu projenin bazı görselleri bulunamadı.', 'error'));
+  if (edit && project.value?.id === id) {
+    await commit(edit.label);
+    persist.flushSave();
+  }
   fitView();
   return true;
 }

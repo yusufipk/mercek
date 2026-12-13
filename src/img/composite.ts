@@ -348,12 +348,12 @@ export function parseHex(hex: string): [number, number, number] | null {
 }
 
 /**
- * Recolours the masked area locally: hue and saturation come from the target
+ * Builds the tint before masking it. Hue and saturation come from the target
  * colour, light and shade stay from the photo, so texture and highlights survive.
  */
-export function recolor(base: Canvas, mask: Canvas, hex: string, strength = 1, lightness = 0): Canvas {
+export function recolorTint(base: Canvas, hex: string, lightness = 0): Canvas | null {
   const rgb = parseHex(hex);
-  if (!rgb) return base;
+  if (!rgb) return null;
   const w = base.width;
   const h = base.height;
   const tinted = cloneCanvas(base);
@@ -368,13 +368,7 @@ export function recolor(base: Canvas, mask: Canvas, hex: string, strength = 1, l
     tctx.fillStyle = `rgb(${v},${v},${v})`;
     tctx.fillRect(0, 0, w, h);
   }
-  tctx.globalCompositeOperation = 'destination-in';
-  tctx.drawImage(blur(mask, 1.2), 0, 0);
-  const out = cloneCanvas(base);
-  const octx = ctx2d(out);
-  octx.globalAlpha = Math.max(0, Math.min(1, strength));
-  octx.drawImage(tinted, 0, 0);
-  return out;
+  return tinted;
 }
 
 /** Suggested lightness shift (-1..1) so a very dark or very light target colour reads as such. */

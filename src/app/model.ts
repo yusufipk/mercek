@@ -24,6 +24,8 @@ export interface Layer {
   kind: 'image' | 'text';
   visible: boolean;
   locked: boolean;
+  /** A colour overlay changes the pixels below it without adding coverage. */
+  clipToBackdrop?: boolean;
   opacity: number;
   /** Centre of the layer in document pixels. */
   x: number;
@@ -117,7 +119,7 @@ export function imageLayer(name: string, blob: string, w: number, h: number, x =
 
 /** True when a layer is an untransformed image that covers the document exactly. */
 export function isPlain(l: Layer, d: Doc): boolean {
-  return l.kind === 'image' && l.scale === 1 && l.rot === 0 && l.w === d.w && l.h === d.h && Math.abs(l.x - d.w / 2) < 0.01 && Math.abs(l.y - d.h / 2) < 0.01;
+  return l.kind === 'image' && !l.clipToBackdrop && l.scale === 1 && l.rot === 0 && l.w === d.w && l.h === d.h && Math.abs(l.x - d.w / 2) < 0.01 && Math.abs(l.y - d.h / 2) < 0.01;
 }
 
 /** The photo the other layers sit on: the topmost full-frame image that shows, since it covers any below it. */

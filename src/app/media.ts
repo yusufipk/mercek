@@ -1,7 +1,7 @@
 // Opening images, reference images, video, export and layer operations.
 import { blobToCanvas, canvasToBlob, cloneCanvas, ctx2d, flattenOnWhite, hasTransparency, makeCanvas, scaled, thumbnail, type Canvas } from '../img/canvas';
 import { blur } from '../img/mask';
-import { cutout, lightnessFor, recolor } from '../img/composite';
+import { cutout, lightnessFor, recolorTint } from '../img/composite';
 import { capability } from '../hf/bridge';
 import type { LibItem } from '../hf/tools';
 import { directLoads, downloadImage, uploadImage, videoFrame } from '../hf/transport';
@@ -618,6 +618,7 @@ export async function selectionToLayer(cut: boolean) {
   const top = baseLayer(d);
   const target = d.layers.find((l) => l.id === activeLayer.value && isPlain(l, d) && l.visible && d.layers.indexOf(l) >= (top ? d.layers.indexOf(top) : 0)) ?? top ?? undefined;
   if (cut && !target) throw new Error('Kesilecek düz bir fotoğraf katmanı yok. Önce katmanları birleştir ya da kopyala.');
+  if (cut && target?.locked) throw new Error('Kilitli katmandan kesilemez. Önce kilidini aç ya da seçimi kopyala.');
   const source = target ? await getCanvas(target.blob!) : await flatten(d);
   const soft = blur(sel, 0.8);
   // A copy takes what is on screen; a cut takes the photo layer's own pixels, where it also leaves the hole.
@@ -669,19 +670,28 @@ export async function recolorLocal(hex: string, strength: number) {
   const sel = selection.value;
   if (!d || !sel) return;
   if (sel.width !== d.w || sel.height !== d.h) throw new Error('Seçim bu sürümle uyuşmuyor, yeniden seç.');
-  const single = d.layers.length === 1 && isPlain(d.layers[0], d) ? d.layers[0] : null;
+  const single = d.layers.length === 1 && !d.layers[0].locked && isPlain(d.layers[0], d) ? d.layers[0] : null;
   const source = single ? await getCanvas(single.blob!) : await flatten(d);
-  const out = recolor(source, sel, hex, strength, lightnessFor(hex));
+  const tint = recolorTint(source, hex, lightnessFor(hex));
+  if (!tint) return;
+  const obj = cutout(tint, blur(sel, 1.2));
+  if (!obj) return;
+  const opacity = Math.max(0, Math.min(1, strength));
   if (single) {
+    const out = cloneCanvas(source);
+    const ctx = ctx2d(out);
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.globalAlpha = opacity;
+    ctx.drawImage(obj.canvas, obj.rect.x, obj.rect.y);
     const key = putCanvas(out);
     mutate((nd) => {
       nd.layers[0].blob = key;
       nd.layers[0].remote = undefined;
     });
   } else {
-    const obj = cutout(out, blur(sel, 1.2));
-    if (!obj) return;
     const layer = imageLayer('Renk', putCanvas(obj.canvas), obj.rect.w, obj.rect.h, obj.rect.x + obj.rect.w / 2, obj.rect.y + obj.rect.h / 2);
+    layer.clipToBackdrop = true;
+    layer.opacity = opacity;
     mutate((nd) => {
       nd.layers.push(layer);
     });

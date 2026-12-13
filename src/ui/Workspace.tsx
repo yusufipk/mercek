@@ -126,12 +126,6 @@ export function Workspace() {
       ctx.clip();
       ctx.translate(ox + v.x, v.y);
       ctx.scale(v.zoom, v.zoom);
-      ctx.fillStyle = checkerPattern(ctx, dark) ?? '#888';
-      ctx.save();
-      // Keep the checker squares the same size on screen at every zoom level.
-      ctx.scale(1 / v.zoom, 1 / v.zoom);
-      ctx.fillRect(0, 0, d.w * v.zoom, d.h * v.zoom);
-      ctx.restore();
       ctx.imageSmoothingEnabled = v.zoom * dpr < 3;
       ctx.imageSmoothingQuality = 'high';
       if (content === 'live') {
@@ -145,6 +139,11 @@ export function Workspace() {
         ctx.drawImage(a, (d.w - a.width * s) / 2, (d.h - a.height * s) / 2, a.width * s, a.height * s);
       }
       else if (content === 'diff' && diffRef.current.value) ctx.drawImage(diffRef.current.value.canvas, 0, 0, d.w, d.h);
+      // The checkerboard must not count as image pixels for clipped colour layers.
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = checkerPattern(ctx, dark) ?? '#888';
+      ctx.scale(1 / v.zoom, 1 / v.zoom);
+      ctx.fillRect(0, 0, d.w * v.zoom, d.h * v.zoom);
       ctx.restore();
     };
 
