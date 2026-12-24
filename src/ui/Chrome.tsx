@@ -12,7 +12,7 @@ import {
   activeLayer, actualSize, canRedo, canUndo, children, commit, dialog, doc, fitView, goTo, layerPicks, mutate, patchLayer, peekCanvas, pickedLayers, project, redo, redrawTick,
   runTask, safely, strip, tasks, theme, toasts, toggleTheme, tool, undo, updateProject, view, viewport, zoomAt, type Tool,
 } from '../app/store';
-import { Btn, CostButton, fmtCredits, frozen, Icon, useElapsed, type QuoteReq } from './common';
+import { Btn, CostButton, fmtCredits, frozen, Icon, storageLoss, useElapsed, type QuoteReq } from './common';
 
 export function TopBar() {
   const p = project.value;
@@ -163,7 +163,7 @@ export function Layers() {
           <Btn icon="down" tip="Arkaya gönder" keys="Ctrl+[" disabled={many || idx <= 0} onClick={() => reorderLayer(act!, idx - 1)} />
           <Btn icon="copy" tip="Çoğalt" keys="Ctrl+J" disabled={many || idx < 0} onClick={() => duplicateLayer(act!)} />
           <Btn icon="merge" tip="Alttakiyle birleştir" keys="Ctrl+G" disabled={many || idx <= 0} onClick={() => safely('Birleştirme', () => mergeDown(act!))} />
-          <Btn icon="layers" tip="Tümünü birleştir" disabled={d.layers.length < 2} onClick={() => safely('Birleştirme', mergeVisible)} />
+          <Btn icon="layers" tip="Görünenleri birleştir" disabled={d.layers.length < 2} onClick={() => safely('Birleştirme', mergeVisible)} />
           <Btn icon="download" tip="PNG olarak indir" disabled={many || idx < 0} onClick={() => safely('İndirme', () => downloadLayer(act!))} />
           <Btn icon="trash" tip={many ? 'Seçili katmanları sil' : 'Katmanı sil'} keys="Del" disabled={!picked.length || picked.length >= d.layers.length} onClick={() => deleteLayers(picked)} />
         </div>
@@ -339,7 +339,7 @@ export function Status() {
 export function StorageNote() {
   if (storage.value !== 'none') return null;
   return (
-    <span class="storagenote" data-tip="Bu görünüm tarayıcı deposuna izin vermiyor. Sekme kapanınca proje gider">
+    <span class="storagenote" data-tip={storageLoss()}>
       Proje kaydedilmiyor
     </span>
   );

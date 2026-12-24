@@ -261,15 +261,15 @@ export function islands(mask: Canvas, minShare = 0.003, max = 8): { parts: Islan
   return { parts, dropped: all.length - keep.length };
 }
 
-/** Turns soft alpha into a hard edge at `level` (0..255). */
-export function threshold(src: Canvas, level: number): Canvas {
+/** Turns soft alpha into an edge at `level` (0..255): a hard one, or with a finite `gain` one that many times steeper than it was. */
+export function threshold(src: Canvas, level: number, gain = Infinity): Canvas {
   const out = cloneCanvas(src);
   const ctx = ctx2d(out, true);
   const img = ctx.getImageData(0, 0, out.width, out.height);
   const d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     d[i] = d[i + 1] = d[i + 2] = 255;
-    d[i + 3] = d[i + 3] > level ? 255 : 0;
+    d[i + 3] = gain === Infinity ? (d[i + 3] > level ? 255 : 0) : 128 + (d[i + 3] - level) * gain;
   }
   ctx.putImageData(img, 0, 0);
   return out;
@@ -285,23 +285,36 @@ export function grow(mask: Canvas, px: number): Canvas {
 
 export const feather = (mask: Canvas, radius: number) => blur(mask, radius);
 
-/** A thin outline of the selection for display. */
-export function outline(mask: Canvas, width: number): Canvas {
-  const out = grow(mask, width);
+/**
+ * The selection as it is drawn over the photo: its area tinted, with an orange line around it and a white one around
+ * that, so it stays visible on any photo. For display only, so its edges are smoothed instead of cut hard.
+ */
+export function selectionOverlay(mask: Canvas, width: number, area: string): Canvas {
+  // As in `grow`; the gain leaves about one pixel between empty and full, and is enough to keep empty at zero.
+  const grown = (px: number) => threshold(blur(mask, px / 1.6), 14, Math.max(10, px * 6));
+  const out = tint(grown(width * 2.2), '#ffffff');
   const ctx = ctx2d(out);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(tint(grown(width), '#ff7a1a'), 0, 0);
   ctx.globalCompositeOperation = 'destination-out';
   ctx.drawImage(mask, 0, 0);
+  // Added up, line and area fill a soft edge pixel together and no photo shows between them.
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(tint(mask, area), 0, 0);
   return out;
 }
 
-/** The mask filled with one colour, for the on-canvas overlay. */
-export function tint(mask: Canvas, color: string): Canvas {
-  const out = makeCanvas(mask.width, mask.height);
+/** The mask filled with one colour, for the on-canvas overlay. `reuse` is drawn over when it has the right size. */
+export function tint(mask: Canvas, color: string, scale = 1, reuse: Canvas | null = null): Canvas {
+  const w = Math.max(1, Math.round(mask.width * scale));
+  const h = Math.max(1, Math.round(mask.height * scale));
+  const out = reuse?.width === w && reuse.height === h ? reuse : makeCanvas(w, h);
   const ctx = ctx2d(out);
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(mask, 0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-in';
   ctx.fillStyle = color;
-  ctx.fillRect(0, 0, out.width, out.height);
-  ctx.globalCompositeOperation = 'destination-in';
-  ctx.drawImage(mask, 0, 0);
+  ctx.fillRect(0, 0, w, h);
   return out;
 }
 

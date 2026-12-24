@@ -3,7 +3,7 @@
 # buttons, so they get a harness of their own (port 5299) that is mock-only and
 # has an empty state directory: it cannot reach a real account, whatever the
 # harness you have open on 5199 is set to.
-# Usage: tests/run.sh [direct|csp|content|cancel|harness]
+# Usage: tests/run.sh [direct|csp|content|cancel|harness|local]
 set -eu
 cd "$(dirname "$0")/.."
 SHOTS="${SHOTS:-/var/tmp/mercek-shots}"
@@ -34,4 +34,4 @@ podman run --rm --init --network host --ipc host \
   -v "$SHOTS":/shots:z \
   -e SHOTS=/shots -e BASE=http://127.0.0.1:5299 -w /work \
   mcr.microsoft.com/playwright:v1.57.0-noble \
-  sh -c '[ -d node_modules/playwright ] || npm install --no-save --silent playwright@1.57.0 >/dev/null 2>&1; case "$1" in cancel|harness) node "tests/$1.mjs" ;; *) node tests/e2e.mjs "$1" ;; esac' sh "${1:-direct}"
+  sh -c '[ -d node_modules/playwright ] || npm install --no-save --silent playwright@1.57.0 >/dev/null 2>&1; case "$1" in cancel|harness|local) node "tests/$1.mjs" ;; *) node tests/e2e.mjs "$1" ;; esac' sh "${1:-direct}"

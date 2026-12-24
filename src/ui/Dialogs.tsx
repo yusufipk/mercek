@@ -9,9 +9,9 @@ import { directLoads, thumbSheet, transportState, videoPreview, type Sheet, type
 import { addImageLayer, addReference, animate, CAMERA, endFrameFrom, exportRegen, fetchFile, followUpParams, lastExport, MAX_REFS, openFile, openLibraryItem, openUrl, PACE, previewOf, regenParams, renderExport, safeName, saveFile, videoFollowUp, videoParams, videoPlan, VIDEO_DEFAULTS, type EndFrame, type LocalExport, type RegenExport, type VideoOpts } from '../app/media';
 import { canFollowUp, fitDuration, fitResolution, fitSize, imageModel, reshapes, setVideoModel, sizeLabel, VIDEO_MODELS, videoModel, videoRatio, videoRefRoom, type Format } from '../app/models';
 import { credits, refreshBalance } from '../app/ops';
-import { deleteProject, listProjects, renameProject, storage, type ProjectSummary } from '../app/persist';
+import { deleteProject, listProjects, renameProject, retrySave, storage, writeFailure, type ProjectSummary } from '../app/persist';
 import { dialog, doc, flatten, locked, openProject, project, runTask, startSide, strip, tasks, toast, updateProject, type Task } from '../app/store';
-import { Btn, CostButton, Dialog, Field, fmtCredits, Icon, pickFiles, Segmented, Slider, useElapsed } from './common';
+import { Btn, CostButton, Dialog, Field, fmtCredits, Icon, pickFiles, Segmented, Slider, storageLoss, useElapsed } from './common';
 import { ImageModelPick } from './Panels';
 
 const close = () => (dialog.value = null);
@@ -735,6 +735,8 @@ export function ProjectsDialog() {
     close();
     if (!(await openProject(id))) toast('Proje açılamadı.', 'error');
   };
+  // The open project cannot be deleted, so the way out is only named when there is another one.
+  const canFree = writeFailure.value === 'full' && !!list?.some((s) => s.id !== project.value?.id);
   return (
     <Dialog
       title="Projeler"
@@ -746,7 +748,7 @@ export function ProjectsDialog() {
         </Btn>
       }
     >
-      {storage.value === 'none' && <p class="empty">Bu görünüm tarayıcı deposuna izin vermiyor, projeler yalnızca sekme açıkken durur</p>}
+      {storage.value === 'none' && <p class="empty lost">{storageLoss()}, {canFree ? 'yer açmak için eski bir projeyi sil' : 'değişiklikler yalnızca sekme açıkken durur'}</p>}
       {list && !list.length && storage.value !== 'none' && <p class="empty">Kayıtlı proje yok</p>}
       <div class="projects">
         {list?.map((s) => (
@@ -784,6 +786,7 @@ export function ConnectionDialog() {
     setBusy(true);
     setHelper(null);
     setHelperError('');
+    await retrySave();
     setReport(await inspectRuntime());
     await refreshBalance();
     setName(connectorName() ?? name);
@@ -820,7 +823,7 @@ export function ConnectionDialog() {
         <tbody>
           {row('Higgsfield hesabı', c.value != null ? `${fmtCredits(c.value)} kredi` : c.state === 'loading' ? '...' : (c.error ?? 'Bağlı değil'), c.value != null ? true : c.state === 'loading' ? null : false)}
           {row('Fotoğraf aktarımı', helper ? (helper.PIL && helper.cv2 ? 'Çalışıyor' : 'Eksik araç var') : helperError || '...', helper ? !!(helper.PIL && helper.cv2) : helperError ? false : null)}
-          {row('Proje kaydı', storage.value === 'browser' ? 'Bu tarayıcıda' : storage.value === 'none' ? 'Kapalı, sekme kapanınca gider' : '...', storage.value === 'checking' ? null : storage.value === 'browser')}
+          {row('Proje kaydı', storage.value === 'browser' ? 'Bu tarayıcıda' : storage.value === 'none' ? (writeFailure.value === 'full' ? 'Depo dolu' : 'Yalnızca bu sekmede') : '...', storage.value === 'checking' ? null : storage.value === 'browser')}
         </tbody>
       </table>
       <details class="more" open={c.value == null && c.state !== 'loading'}>

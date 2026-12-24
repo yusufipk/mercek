@@ -3,8 +3,8 @@
 // and instant; nothing in this file calls a paid tool.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { effect, untracked } from '@preact/signals';
-import { ctx2d, makeCanvas, type Canvas } from '../img/canvas';
-import { combine, emptyMask, outline, polygonMask, rectMask, strokeMask, tint, type Rect } from '../img/mask';
+import { ctx2d, makeCanvas, scaled, type Canvas } from '../img/canvas';
+import { combine, emptyMask, polygonMask, rectMask, selectionOverlay, strokeMask, tint, type Rect } from '../img/mask';
 import { diff, type Diff } from '../img/composite';
 import { smartSelect } from '../img/select';
 import { grabCut } from '../hf/transport';
@@ -27,6 +27,8 @@ type Drag =
   | { kind: 'split' };
 
 const HANDLE = 9;
+/** Longest side of the selection overlay. It is only looked at; the selection itself keeps the photo's full size. */
+const OVERLAY_SIDE = 2048;
 
 function modeFor(e: PointerEvent | MouseEvent): SelMode {
   if (e.altKey) return 'subtract';
@@ -86,7 +88,7 @@ export function Workspace() {
   const drag = useRef<Drag | null>(null);
   const space = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  const overlay = useRef<{ src: Canvas | null; tint: Canvas | null; edge: Canvas | null; halo: Canvas | null }>({ src: null, tint: null, edge: null, halo: null });
+  const overlay = useRef<{ src: Canvas | null; img: Canvas | null }>({ src: null, img: null });
   const fitted = useRef('');
   const before = useRef<{ key: string; canvas: Canvas | null }>({ key: '', canvas: null });
   const diffRef = useRef<{ key: string; value: Diff | null }>({ key: '', value: null });
@@ -216,15 +218,15 @@ export function Workspace() {
       const o = overlay.current;
       if (o.src !== shown || dr?.kind === 'brush') {
         o.src = shown;
-        o.tint = tint(shown, 'rgba(255,122,26,0.45)');
-        // A white line with an orange one inside it stays visible on any photo.
-        const lw = Math.max(1.5, Math.max(d.w, d.h) / 700);
-        o.halo = dr?.kind === 'brush' ? null : tint(outline(shown, lw * 2.2), '#ffffff');
-        o.edge = dr?.kind === 'brush' ? null : tint(outline(shown, lw), '#ff7a1a');
+        const k = Math.min(1, OVERLAY_SIDE / Math.max(shown.width, shown.height));
+        const area = 'rgba(255,122,26,0.45)';
+        // While a stroke is being drawn only its area shows; the line around it comes when it ends.
+        o.img =
+          dr?.kind === 'brush'
+            ? tint(shown, area, k, o.img)
+            : selectionOverlay(k < 1 ? scaled(shown, shown.width * k, shown.height * k) : shown, Math.max(1.5, (Math.max(d.w, d.h) * k) / 700), area);
       }
-      if (o.tint) ctx.drawImage(o.tint, 0, 0, d.w, d.h);
-      if (o.halo) ctx.drawImage(o.halo, 0, 0, d.w, d.h);
-      if (o.edge) ctx.drawImage(o.edge, 0, 0, d.w, d.h);
+      if (o.img) ctx.drawImage(o.img, 0, 0, d.w, d.h);
     }
     if (dr?.kind === 'rect') {
       ctx.strokeStyle = '#ff7a1a';
@@ -424,7 +426,8 @@ export function Workspace() {
 
   function onDown(e: PointerEvent) {
     const d = doc.value;
-    if (!d) return;
+    // Only the left button works a tool and the middle one pans; a right click must not draw or move anything.
+    if (!d || e.button > 1) return;
     const { sx, sy, rawX } = local(e);
     const p = toDoc(sx, sy);
     const t = tool.value;
