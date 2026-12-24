@@ -361,6 +361,15 @@ await scene('one project does not fit', { before: (page) => page.addInitScript(r
   check('the new name is written later', (await stored(page)).projects.map((p) => p.name).sort().join() === 'Kumsal,Orman', (await stored(page)).projects.map((p) => p.name).join());
 });
 
+// Two names that start alike have to be told apart before one of them is deleted.
+await scene('project names on a phone', { viewport: { width: 390, height: 844 } }, async (page) => {
+  await projects(page);
+  const name = page.locator('.projects .proj input').first();
+  await name.fill('Tezgahtaki şeftaliler');
+  const cut = await name.evaluate((el) => el.scrollWidth > el.clientWidth);
+  check('a project name fits on a phone', !cut, `${(await name.boundingBox()).width} px wide`);
+});
+
 await scene('deleting a project that did not fit', { before: (page) => page.addInitScript(refusable) }, async (page) => {
   const note = page.locator('.storagenote');
   await twoProjects(page);
