@@ -85,6 +85,50 @@ await scene('right click', {}, async (page, c) => {
   check('the left button still paints', await selected.isVisible());
 });
 
+await scene('merging', {}, async (page) => {
+  const rows = page.locator('.layers li');
+  const press = (name) => page.locator(`.layers header .btn[aria-label="${name}"]`).click();
+  const eye = (n) => rows.nth(n).locator('.btn').first().click();
+  const lock = (n) => rows.nth(n).locator('.btn').last().click();
+  const settle = () => page.waitForTimeout(400);
+  await press('Çoğalt');
+  await settle();
+  await press('Çoğalt');
+  await settle();
+  const all = await names(page);
+  check('three layers to merge', (await rows.count()) === 3, all);
+
+  // The top layer is hidden: its pixels are not on screen, so merging would throw them away.
+  await eye(0);
+  await settle();
+  await rows.nth(0).click();
+  await press('Alttakiyle birleştir');
+  check('merging down refuses a hidden layer', (await toast(page, 'Gizli katman birleştirilmez')) && (await names(page)) === all, await names(page));
+  await press('Tümünü birleştir');
+  await settle();
+  check('merging all keeps a hidden layer', (await rows.count()) === 2 && (await names(page)) === `${all.split('|')[0]}|Fotoğraf` && (await rows.nth(0).locator('.btn[aria-label="Göster"]').count()) === 1, await names(page));
+  await press('Tümünü birleştir');
+  await settle();
+  check('one visible layer has nothing to merge with', (await rows.count()) === 2, await names(page));
+
+  await eye(0);
+  await settle();
+  await lock(1);
+  await settle();
+  const locked = await names(page);
+  await rows.nth(0).click();
+  await press('Alttakiyle birleştir');
+  check('merging down refuses a locked layer', (await toast(page, 'Kilitli katman birleştirilmez')) && (await names(page)) === locked, await names(page));
+  await press('Tümünü birleştir');
+  await settle();
+  check('merging all refuses a locked layer', (await names(page)) === locked, await names(page));
+  await lock(1);
+  await settle();
+  await press('Tümünü birleştir');
+  await settle();
+  check('visible, unlocked layers still merge', (await names(page)) === 'Fotoğraf', await names(page));
+});
+
 await browser.close();
 console.log(failed ? `${failed} failed` : 'local work ok');
 process.exit(failed ? 1 : 0);
