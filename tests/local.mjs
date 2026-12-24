@@ -1,4 +1,4 @@
-// Work that stays in the browser: selecting, merging layers and saving the project. Nothing here is paid for.
+// Work that stays in the browser: selecting, merging layers and saving the project. The one paid button goes to the mock.
 // Usage (inside the Playwright container): node tests/local.mjs
 import { chromium } from 'playwright';
 
@@ -104,10 +104,10 @@ await scene('merging', {}, async (page) => {
   await rows.nth(0).click();
   await press('Alttakiyle birleştir');
   check('merging down refuses a hidden layer', (await toast(page, 'Gizli katman birleştirilmez')) && (await names(page)) === all, await names(page));
-  await press('Tümünü birleştir');
+  await press('Görünenleri birleştir');
   await settle();
   check('merging all keeps a hidden layer', (await rows.count()) === 2 && (await names(page)) === `${all.split('|')[0]}|Fotoğraf` && (await rows.nth(0).locator('.btn[aria-label="Göster"]').count()) === 1, await names(page));
-  await press('Tümünü birleştir');
+  await press('Görünenleri birleştir');
   await settle();
   check('one visible layer has nothing to merge with', (await rows.count()) === 2, await names(page));
 
@@ -119,14 +119,43 @@ await scene('merging', {}, async (page) => {
   await rows.nth(0).click();
   await press('Alttakiyle birleştir');
   check('merging down refuses a locked layer', (await toast(page, 'Kilitli katman birleştirilmez')) && (await names(page)) === locked, await names(page));
-  await press('Tümünü birleştir');
+  await press('Görünenleri birleştir');
   await settle();
   check('merging all refuses a locked layer', (await names(page)) === locked, await names(page));
   await lock(1);
   await settle();
-  await press('Tümünü birleştir');
+  await press('Görünenleri birleştir');
   await settle();
   check('visible, unlocked layers still merge', (await names(page)) === 'Fotoğraf', await names(page));
+});
+
+// Options of one request take turns on screen, so the hidden ones must not stand in the way of the chosen one.
+await scene('merging an option', {}, async (page, c) => {
+  const rows = page.locator('.layers li');
+  const state = async () => (await rows.evaluateAll((els) => els.map((e) => e.querySelector('.lname').textContent + (e.querySelector('.btn[aria-label="Göster"]') ? ' (hidden)' : '')))).join('|');
+  const press = (name) => page.locator(`.layers header .btn[aria-label="${name}"]`).click();
+  const settle = () => page.waitForTimeout(400);
+  await page.keyboard.press('b');
+  await drag(page, c, { x: c.x + 120, y: c.y + 60 });
+  await page.locator('.seg button', { hasText: /^2$/ }).first().click();
+  const ready = (l) => [...document.querySelectorAll('.cost button')].some((x) => x.textContent.includes(l) && /krediye/.test(x.textContent) && !x.disabled);
+  await page.waitForFunction(ready, 'kaldır');
+  await page.locator('.cost button', { hasText: 'kaldır' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.layers li').length === 3, null, { timeout: 90000 });
+  await page.waitForFunction(() => !document.querySelector('.task'));
+  await rows.nth(0).locator('.btn').first().click();
+  await settle();
+  const chosen = await state();
+  check('the second option is chosen', chosen === 'Seçenek 2|Seçenek 1 (hidden)|Fotoğraf', chosen);
+  await press('Alttakiyle birleştir');
+  await settle();
+  check('merging the chosen option down puts it on the photo', (await state()) === 'Fotoğraf', await state());
+  await page.keyboard.press('Control+z');
+  await settle();
+  check('undo brings both options back', (await state()) === chosen, await state());
+  await press('Görünenleri birleştir');
+  await settle();
+  check('merging what shows leaves one photo', (await state()) === 'Fotoğraf', await state());
 });
 
 // The browser store runs out of room and gets it back. The limit is the browser's own, set through its debugging interface.

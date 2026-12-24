@@ -565,40 +565,40 @@ async function rasterize(layers: Layer[], w: number, h: number): Promise<Canvas>
   return c;
 }
 
-/** Why these layers cannot become one, or '' when they can. A hidden layer is not drawn, so merging it would lose it. */
-const mergeBlock = (layers: Layer[]) =>
-  layers.some((l) => !l.visible) ? 'Gizli katman birleştirilmez. Önce göster.' : layers.some((l) => l.locked) ? 'Kilitli katman birleştirilmez. Önce kilidini aç.' : '';
+/** Options of these layers' requests that do not show. Merging the one that shows settles the choice, so they go with it. */
+const otherOptions = (d: Doc, layers: Layer[]) => d.layers.filter((l) => !l.visible && l.group && layers.some((x) => x.visible && x.group === l.group));
 
-/** Merges a layer into the one below it. */
-export async function mergeDown(id: string) {
-  const d = doc.value;
-  if (!d) return;
-  const i = d.layers.findIndex((l) => l.id === id);
-  if (i < 1) return;
-  const blocked = mergeBlock([d.layers[i - 1], d.layers[i]]);
-  if (blocked) return toast(blocked);
-  const merged = await rasterize([d.layers[i - 1], d.layers[i]], d.w, d.h);
-  const layer = imageLayer(d.layers[i - 1].name, putCanvas(merged), d.w, d.h);
+/** Turns these layers into one, at the place of the lowest of them. */
+async function merge(d: Doc, layers: Layer[], name: string, label: string) {
+  const gone = [...layers, ...otherOptions(d, layers)];
+  if (gone.length < 2) return toast('Birleştirecek ikinci bir görünür katman yok.');
+  // A hidden layer is not drawn, so merging it would lose it.
+  if (layers.some((l) => !l.visible)) return toast('Gizli katman birleştirilmez. Önce göster.');
+  if (gone.some((l) => l.locked)) return toast('Kilitli katman birleştirilmez. Önce kilidini aç.');
+  const merged = await rasterize(layers, d.w, d.h);
+  const layer = imageLayer(name, putCanvas(merged), d.w, d.h);
   mutate((nd) => {
-    nd.layers.splice(i - 1, 2, layer);
-  }, 'Katmanlar birleştirildi');
+    nd.layers = nd.layers.flatMap((l) => (l.id === layers[0].id ? [layer] : gone.some((g) => g.id === l.id) ? [] : [l]));
+  }, label);
   activeLayer.value = layer.id;
 }
 
-/** Merges the layers that show into one, at the place of the lowest of them. Hidden layers stay as they are. */
+/** Merges a layer into the one below it. The options of one request count as one layer, the one that shows. */
+export async function mergeDown(id: string) {
+  const d = doc.value;
+  if (!d || d.layers.findIndex((l) => l.id === id) < 1) return;
+  const passedOver = otherOptions(d, d.layers);
+  const stack = d.layers.filter((l) => l.id === id || !passedOver.includes(l));
+  const i = stack.findIndex((l) => l.id === id);
+  const pair = stack.slice(Math.max(0, i - 1), i + 1);
+  await merge(d, pair, pair[0].name, 'Katmanlar birleştirildi');
+}
+
+/** Merges the layers that show. Hidden layers stay as they are. */
 export async function mergeVisible() {
   const d = doc.value;
   if (!d || d.layers.length < 2) return;
-  const shown = d.layers.filter((l) => l.visible);
-  const blocked = shown.length < 2 ? 'Birleştirecek ikinci bir görünür katman yok.' : mergeBlock(shown);
-  if (blocked) return toast(blocked);
-  const merged = await rasterize(shown, d.w, d.h);
-  const layer = imageLayer('Fotoğraf', putCanvas(merged), d.w, d.h);
-  const gone = shown.map((l) => l.id);
-  mutate((nd) => {
-    nd.layers = nd.layers.flatMap((l) => (l.id === gone[0] ? [layer] : gone.includes(l.id) ? [] : [l]));
-  }, shown.length < d.layers.length ? 'Görünen katmanlar birleştirildi' : 'Tüm katmanlar birleştirildi');
-  activeLayer.value = layer.id;
+  await merge(d, d.layers.filter((l) => l.visible), 'Fotoğraf', 'Görünen katmanlar birleştirildi');
 }
 
 /** Saves one layer as a transparent PNG, at its own size. */

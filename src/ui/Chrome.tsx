@@ -163,7 +163,7 @@ export function Layers() {
           <Btn icon="down" tip="Arkaya gönder" keys="Ctrl+[" disabled={many || idx <= 0} onClick={() => reorderLayer(act!, idx - 1)} />
           <Btn icon="copy" tip="Çoğalt" keys="Ctrl+J" disabled={many || idx < 0} onClick={() => duplicateLayer(act!)} />
           <Btn icon="merge" tip="Alttakiyle birleştir" keys="Ctrl+G" disabled={many || idx <= 0} onClick={() => safely('Birleştirme', () => mergeDown(act!))} />
-          <Btn icon="layers" tip="Tümünü birleştir" disabled={d.layers.length < 2} onClick={() => safely('Birleştirme', mergeVisible)} />
+          <Btn icon="layers" tip="Görünenleri birleştir" disabled={d.layers.length < 2} onClick={() => safely('Birleştirme', mergeVisible)} />
           <Btn icon="download" tip="PNG olarak indir" disabled={many || idx < 0} onClick={() => safely('İndirme', () => downloadLayer(act!))} />
           <Btn icon="trash" tip={many ? 'Seçili katmanları sil' : 'Katmanı sil'} keys="Del" disabled={!picked.length || picked.length >= d.layers.length} onClick={() => deleteLayers(picked)} />
         </div>
