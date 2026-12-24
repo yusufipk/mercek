@@ -424,7 +424,8 @@ export function Workspace() {
 
   function onDown(e: PointerEvent) {
     const d = doc.value;
-    if (!d) return;
+    // Only the left button works a tool and the middle one pans; a right click must not draw or move anything.
+    if (!d || e.button > 1) return;
     const { sx, sy, rawX } = local(e);
     const p = toDoc(sx, sy);
     const t = tool.value;

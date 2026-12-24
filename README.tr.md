@@ -53,7 +53,7 @@ Geliştirme ortamı her şeyi Podman içinde çalıştırır:
 podman build -t localhost/mercek-dev -f dev/Containerfile dev
 dev/rebuild.sh     # tür denetimi ve dist/mercek.html derlemesi
 dev/start.sh       # 127.0.0.1:5199 üzerinde kullanıcı servisi olarak çalıştırır
-tests/run.sh direct   # ayrıca: csp, content, cancel, harness
+tests/run.sh direct   # ayrıca: csp, content, cancel, harness, local
 dev/release.sh     # indirilecek dosyaları release/ klasörüne derler
 ```
 

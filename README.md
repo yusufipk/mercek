@@ -53,7 +53,7 @@ The dev setup runs everything in Podman:
 podman build -t localhost/mercek-dev -f dev/Containerfile dev
 dev/rebuild.sh     # typecheck and build dist/mercek.html
 dev/start.sh       # run it as a user service on 127.0.0.1:5199
-tests/run.sh direct   # also: csp, content, cancel, harness
+tests/run.sh direct   # also: csp, content, cancel, harness, local
 dev/release.sh     # build the release downloads into release/
 ```
 
