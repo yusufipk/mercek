@@ -310,6 +310,46 @@ await scene('deleting a project that did not fit', { before: (page) => page.addI
   check('no file of a deleted project comes back', before === 2 && left.files.length === 1 && left.projects.map((p) => p.name).join() === 'Orman', `${before} files before, ${left.files.length} after`);
 });
 
+await scene('selection line on a large photo', { w: 4096, h: 2304 }, async (page, c) => {
+  await page.keyboard.press('Control+1');
+  await page.keyboard.press('l');
+  await page.waitForTimeout(400);
+  // The upper side of the triangle runs slightly downhill across the whole measured width.
+  await page.mouse.move(c.x - 300, c.y - 120);
+  await page.mouse.down();
+  await page.mouse.move(c.x + 300, c.y - 20, { steps: 4 });
+  await page.mouse.move(c.x - 200, c.y + 200, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  const line = await page.evaluate(() => {
+    const el = document.querySelector('.workspace canvas');
+    const w = 400;
+    const h = 300;
+    const { data } = el.getContext('2d').getImageData(el.width / 2 - 200, el.height / 2 - 200, w, h);
+    const px = (x, y) => [0, 1, 2].map((i) => data[(y * w + x) * 4 + i]);
+    // Where the photo turns into the white line in each column, between two pixels: blue rises from 165 to 255.
+    const edge = [];
+    let pale = 0;
+    for (let x = 0; x < w; x++) {
+      let y = 1;
+      while (y < h && px(x, y)[2] < 210) y++;
+      const [a, b] = [px(x, y - 1)[2], px(x, y)[2]];
+      edge.push(y - (b - 210) / Math.max(1, b - a));
+      // From the orange line inwards the blue only rises to that of the tinted area. White showing through would go past it.
+      while (y < h && px(x, y)[2] > 60) y++;
+      const inside = px(x, y + 20)[2];
+      for (let i = 0; i < 20; i++) pale = Math.max(pale, px(x, y + i)[2] - inside);
+    }
+    const n = edge.length;
+    const mx = (n - 1) / 2;
+    const my = edge.reduce((a, b) => a + b, 0) / n;
+    const slope = edge.reduce((s, y, x) => s + (x - mx) * (y - my), 0) / edge.reduce((s, _, x) => s + (x - mx) ** 2, 0);
+    return { off: Math.sqrt(edge.reduce((s, y, x) => s + (y - my - slope * (x - mx)) ** 2, 0) / n), pale };
+  });
+  check('the line around a selection has no steps in it', line.off < 0.35, `${line.off.toFixed(2)} px off a straight line`);
+  check('no pale stripe shows between the line and the area', line.pale < 5, `${line.pale} levels`);
+});
+
 await scene('brush on a large photo', { w: 4096, h: 2304 }, async (page, c) => {
   await page.keyboard.press('b');
   await page.mouse.move(c.x - 150, c.y);

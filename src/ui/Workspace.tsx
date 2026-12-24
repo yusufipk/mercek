@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { effect, untracked } from '@preact/signals';
 import { ctx2d, makeCanvas, scaled, type Canvas } from '../img/canvas';
-import { combine, emptyMask, outline, polygonMask, rectMask, strokeMask, tint, type Rect } from '../img/mask';
+import { combine, emptyMask, polygonMask, rectMask, selectionOverlay, strokeMask, tint, type Rect } from '../img/mask';
 import { diff, type Diff } from '../img/composite';
 import { smartSelect } from '../img/select';
 import { grabCut } from '../hf/transport';
@@ -88,7 +88,7 @@ export function Workspace() {
   const drag = useRef<Drag | null>(null);
   const space = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  const overlay = useRef<{ src: Canvas | null; tint: Canvas | null; edge: Canvas | null; halo: Canvas | null }>({ src: null, tint: null, edge: null, halo: null });
+  const overlay = useRef<{ src: Canvas | null; img: Canvas | null }>({ src: null, img: null });
   const fitted = useRef('');
   const before = useRef<{ key: string; canvas: Canvas | null }>({ key: '', canvas: null });
   const diffRef = useRef<{ key: string; value: Diff | null }>({ key: '', value: null });
@@ -219,20 +219,14 @@ export function Workspace() {
       if (o.src !== shown || dr?.kind === 'brush') {
         o.src = shown;
         const k = Math.min(1, OVERLAY_SIDE / Math.max(shown.width, shown.height));
-        o.tint = tint(shown, 'rgba(255,122,26,0.45)', k, o.tint);
-        if (dr?.kind === 'brush') o.halo = o.edge = null;
-        else {
-          const small = k < 1 ? scaled(shown, shown.width * k, shown.height * k) : shown;
-          // A white line with an orange one inside it stays visible on any photo. The smaller copy always has the
-          // same size, so its line has one width too: a whole number, since the blur that widens the edge rounds down.
-          const lw = k < 1 ? 3 : Math.max(1.5, Math.max(d.w, d.h) / 700);
-          o.halo = tint(outline(small, lw * 2.2), '#ffffff');
-          o.edge = tint(outline(small, lw), '#ff7a1a');
-        }
+        const area = 'rgba(255,122,26,0.45)';
+        // While a stroke is being drawn only its area shows; the line around it comes when it ends.
+        o.img =
+          dr?.kind === 'brush'
+            ? tint(shown, area, k, o.img)
+            : selectionOverlay(k < 1 ? scaled(shown, shown.width * k, shown.height * k) : shown, Math.max(1.5, (Math.max(d.w, d.h) * k) / 700), area);
       }
-      if (o.tint) ctx.drawImage(o.tint, 0, 0, d.w, d.h);
-      if (o.halo) ctx.drawImage(o.halo, 0, 0, d.w, d.h);
-      if (o.edge) ctx.drawImage(o.edge, 0, 0, d.w, d.h);
+      if (o.img) ctx.drawImage(o.img, 0, 0, d.w, d.h);
     }
     if (dr?.kind === 'rect') {
       ctx.strokeStyle = '#ff7a1a';
