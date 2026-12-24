@@ -135,14 +135,32 @@ const quota = async (page, ctx, bytes) => {
   await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(BASE).origin, ...(bytes ? { quotaSize: bytes } : {}) });
 };
 // The browser remembers how much room it had for a while, so later on the writes are refused in the page instead.
-const refuse = (page, on) => page.evaluate((on) => (on ? localStorage.setItem('test.full', '1') : localStorage.removeItem('test.full')), on);
+// `what` is true for every write, or the name of the one project that does not fit.
+const refuse = (page, what) => page.evaluate((what) => (what ? localStorage.setItem('test.full', what) : localStorage.removeItem('test.full')), what);
 const refusable = () => {
   const put = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function (...args) {
-    if (localStorage.getItem('test.full')) throw new DOMException('refused by the test', 'QuotaExceededError');
+    const full = localStorage.getItem('test.full');
+    if (full && (full === 'true' || args[0]?.name === full)) throw new DOMException('refused by the test', 'QuotaExceededError');
     return put.apply(this, args);
   };
 };
+const stored = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const open = indexedDB.open('mercek');
+        open.onsuccess = () => {
+          const t = open.result.transaction(['blobs', 'projects']);
+          const files = t.objectStore('blobs').getAllKeys();
+          const projects = t.objectStore('projects').getAll();
+          t.oncomplete = () => {
+            open.result.close();
+            resolve({ files: files.result.filter((k) => k !== '__probe'), projects: projects.result.map((p) => ({ name: p.name, opacity: p.nodes[p.current].doc.layers[0].opacity })) });
+          };
+        };
+      }),
+  );
 await scene('full store', { noise: true, before: async (page, ctx) => (await page.addInitScript(refusable), await quota(page, ctx, 600_000)) }, async (page, c, ctx) => {
   const note = page.locator('.storagenote');
   await note.waitFor();
@@ -176,6 +194,91 @@ await scene('full store', { noise: true, before: async (page, ctx) => (await pag
   await page.waitForSelector('.strip .ver');
   await page.waitForTimeout(800);
   check('the photo and the change that did not fit at first are there after a reload', !(await page.locator('.toast.error').count()) && (await opacity.inputValue()) === '25', (await page.locator('.toast').allInnerTexts()).join(' / '));
+});
+
+/** Two saved projects, "Sahil" and then "Orman", which is left open. */
+const twoProjects = async (page) => {
+  const rename = async (name) => {
+    await page.fill('.topbar input.title', name);
+    await page.keyboard.press('Tab');
+    await page.waitForTimeout(1200);
+  };
+  await rename('Sahil');
+  await paste(page, 300, 200);
+  await page.locator('.dialog .btn', { hasText: 'Yeni proje olarak aç' }).click();
+  await page.waitForFunction(() => document.querySelector('.topbar input.title')?.value !== 'Sahil');
+  await rename('Orman');
+};
+const projects = async (page) => {
+  await page.locator('.topbar .btn[aria-label="Projeler"]').click();
+  await page.waitForSelector('.projects .proj');
+  return page.locator('.projects .proj input').evaluateAll((els) => els.map((e) => e.value));
+};
+const openNamed = async (page, name) => {
+  const at = (await projects(page)).indexOf(name);
+  await page.locator('.projects .pthumb').nth(at).click();
+  await page.waitForFunction((n) => document.querySelector('.topbar input.title')?.value === n, name);
+  await page.waitForTimeout(400);
+};
+const opacityOf = (page) => page.locator('input[aria-label="Opaklık"]');
+
+await scene('one project does not fit', { before: (page) => page.addInitScript(refusable) }, async (page) => {
+  const note = page.locator('.storagenote');
+  await twoProjects(page);
+  await openNamed(page, 'Sahil');
+  await page.keyboard.press('v');
+  await refuse(page, 'Sahil');
+  await opacityOf(page).fill('35');
+  await note.waitFor({ timeout: 10000 });
+  await openNamed(page, 'Orman');
+  await opacityOf(page).fill('70');
+  await page.waitForTimeout(2500);
+  const kept = (await stored(page)).projects.find((p) => p.name === 'Orman')?.opacity;
+  check('the warning stays while another project is not saved', kept === 0.7 && (await note.isVisible()), `the open project is stored with ${kept}`);
+  await openNamed(page, 'Sahil');
+  check('a project that did not fit opens with its last change', (await opacityOf(page).inputValue()) === '35', await opacityOf(page).inputValue());
+  await openNamed(page, 'Orman');
+  await refuse(page, '');
+  await opacityOf(page).fill('80');
+  const gone = await note.waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false);
+  const after = Object.fromEntries((await stored(page)).projects.map((p) => [p.name, p.opacity]));
+  check('it is saved as soon as there is room', gone && after.Sahil === 0.35 && after.Orman === 0.8, JSON.stringify(after));
+  await refuse(page, true);
+  const at = (await projects(page)).indexOf('Sahil');
+  await page.locator('.projects .proj input').nth(at).fill('Kumsal');
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
+  check('a new name given on a full store is not lost', (await projects(page)).includes('Kumsal') && (await note.isVisible()));
+  await page.keyboard.press('Escape');
+  await refuse(page, '');
+  await opacityOf(page).fill('90');
+  await note.waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
+  check('and is written later', (await stored(page)).projects.map((p) => p.name).sort().join() === 'Kumsal,Orman', (await stored(page)).projects.map((p) => p.name).join());
+});
+
+await scene('deleting a project that did not fit', { before: (page) => page.addInitScript(refusable) }, async (page) => {
+  const note = page.locator('.storagenote');
+  await twoProjects(page);
+  const before = (await stored(page)).files.length;
+  await openNamed(page, 'Sahil');
+  await refuse(page, true);
+  await paste(page, 200, 100);
+  await page.locator('.dialog .btn', { hasText: 'Katman olarak ekle' }).click();
+  await note.waitFor({ timeout: 10000 });
+  await page.waitForTimeout(1500);
+  await openNamed(page, 'Orman');
+  const at = (await projects(page)).indexOf('Sahil');
+  const text = await page.locator('.dialog .empty').innerText();
+  check('a full store names the way out', /eski bir projeyi sil/.test(text), text);
+  await refuse(page, '');
+  await page.locator('.projects .proj').nth(at).locator('.btn').click();
+  await page.locator('.projects .proj .btn', { hasText: 'Sil' }).click();
+  const gone = await note.waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false);
+  await page.waitForTimeout(1000);
+  const left = await stored(page);
+  check('the warning goes with the project it was about', gone);
+  check('no file of a deleted project comes back', before === 2 && left.files.length === 1 && left.projects.map((p) => p.name).join() === 'Orman', `${before} files before, ${left.files.length} after`);
 });
 
 await scene('brush on a large photo', { w: 4096, h: 2304 }, async (page, c) => {
