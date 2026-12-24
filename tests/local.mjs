@@ -66,6 +66,8 @@ const drag = async (page, from, to, button = 'left', steps = 6) => {
 };
 const versions = (page) => page.locator('.strip .ver').count();
 const names = async (page) => (await page.locator('.layers li .lname').allInnerTexts()).join('|');
+/** The name of the newest version, and whether all of it fits on its tile. */
+const lastVersion = (page) => page.locator('.strip .ver span').last().evaluate((el) => ({ name: el.textContent, cut: el.scrollWidth > el.clientWidth }));
 const toast = (page, text) => page.locator('.toast', { hasText: text }).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
 
 await scene('right click', {}, async (page, c) => {
@@ -127,6 +129,8 @@ await scene('merging', {}, async (page) => {
   await press('Görünenleri birleştir');
   await settle();
   check('visible, unlocked layers still merge', (await names(page)) === 'Fotoğraf', await names(page));
+  const version = await lastVersion(page);
+  check('the name of the merged version is not cut off', /irleş/.test(version.name) && !version.cut, version.name);
 });
 
 await scene('layers on a phone', { viewport: { width: 390, height: 844 } }, async (page) => {
@@ -136,6 +140,39 @@ await scene('layers on a phone', { viewport: { width: 390, height: 844 } }, asyn
   await page.waitForTimeout(300);
   const [button, row] = [await page.locator('.layers header .btn').first().boundingBox(), await page.locator('.layers li').first().boundingBox()];
   check('the first layer does not cover the buttons above it', button.y + button.height <= row.y, `buttons end at ${button.y + button.height}, the row starts at ${row.y}`);
+  await page.locator('.layers header .btn[aria-label="Çoğalt"]').click();
+  await page.waitForTimeout(400);
+  await page.locator('.layers header .btn[aria-label="Görünenleri birleştir"]').click();
+  await page.waitForTimeout(400);
+  const version = await lastVersion(page);
+  check('the name of the merged version fits on a phone too', /irleş/.test(version.name) && !version.cut, version.name);
+});
+
+// Settling a text hides the flat original right under the result; showing it again would spoil the new lettering.
+await scene('merging a settled text', {}, async (page) => {
+  const rows = page.locator('.layers li');
+  const press = (name) => page.locator(`.layers header .btn[aria-label="${name}"]`).click();
+  const settle = () => page.waitForTimeout(400);
+  await page.keyboard.press('t');
+  await page.locator('.btn', { hasText: 'Metin ekle' }).click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('Taze sıkım');
+  await page.keyboard.press('Escape');
+  await settle();
+  await page.keyboard.press('v');
+  await page.waitForFunction(() => [...document.querySelectorAll('.cost button')].some((x) => /krediye sahneye oturt/.test(x.textContent) && !x.disabled));
+  await page.locator('.cost button', { hasText: 'sahneye oturt' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.layers li').length === 3, null, { timeout: 90000 });
+  await page.waitForFunction(() => !document.querySelector('.task'));
+  await press('Alttakiyle birleştir');
+  check('the refusal over a hidden text also names deleting it', (await toast(page, 'Önce göster ya da sil')) && (await rows.count()) === 3, (await page.locator('.toast').allInnerTexts()).join(' / '));
+  await rows.nth(1).click();
+  await press('Katmanı sil');
+  await settle();
+  await rows.nth(0).click();
+  await press('Alttakiyle birleştir');
+  await settle();
+  check('without the hidden text the result merges into the photo', (await names(page)) === 'Fotoğraf', await names(page));
 });
 
 // Options of one request take turns on screen, so the hidden ones must not stand in the way of the chosen one.
@@ -164,7 +201,10 @@ await scene('merging an option', {}, async (page, c) => {
   check('undo brings both options back', (await state()) === chosen, await state());
   await press('Görünenleri birleştir');
   await settle();
-  check('merging what shows leaves one photo', (await state()) === 'Fotoğraf', await state());
+  check('merging what shows keeps the hidden option', (await state()) === 'Seçenek 1 (hidden)|Fotoğraf', await state());
+  await rows.nth(0).locator('.btn').first().click();
+  await settle();
+  check('and it can still be shown over the photo', (await state()) === 'Seçenek 1|Fotoğraf', await state());
 });
 
 // The browser store runs out of room and gets it back. The limit is the browser's own, set through its debugging interface.
