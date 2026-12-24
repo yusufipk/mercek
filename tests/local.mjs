@@ -38,8 +38,8 @@ const paste = (page, w, h, noise = false) =>
   }, [w, h, noise]);
 
 /** Runs `fn` on a page of its own, with a pasted picture already open. */
-async function scene(name, { w = 1200, h = 800, noise = false, before } = {}, fn) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+async function scene(name, { w = 1200, h = 800, noise = false, viewport = { width: 1440, height: 900 }, before } = {}, fn) {
+  const ctx = await browser.newContext({ viewport });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   try {
@@ -47,7 +47,7 @@ async function scene(name, { w = 1200, h = 800, noise = false, before } = {}, fn
     await page.goto(`${BASE}/artifact?payload=structured`);
     await page.waitForSelector('.welcome');
     await paste(page, w, h, noise);
-    await page.waitForSelector('.strip .ver', { timeout: 60000 });
+    await page.waitForSelector('.strip .ver', { state: 'attached', timeout: 60000 });
     await page.waitForFunction(() => !document.querySelector('.task'));
     const box = await page.locator('.workspace').boundingBox();
     await fn(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, ctx);
@@ -127,6 +127,15 @@ await scene('merging', {}, async (page) => {
   await press('Görünenleri birleştir');
   await settle();
   check('visible, unlocked layers still merge', (await names(page)) === 'Fotoğraf', await names(page));
+});
+
+await scene('layers on a phone', { viewport: { width: 390, height: 844 } }, async (page) => {
+  await page.keyboard.press('v');
+  const panel = page.locator('.corner .btn[aria-label="Paneli göster"]');
+  if (await panel.isVisible()) await panel.click();
+  await page.waitForTimeout(300);
+  const [button, row] = [await page.locator('.layers header .btn').first().boundingBox(), await page.locator('.layers li').first().boundingBox()];
+  check('the first layer does not cover the buttons above it', button.y + button.height <= row.y, `buttons end at ${button.y + button.height}, the row starts at ${row.y}`);
 });
 
 // Options of one request take turns on screen, so the hidden ones must not stand in the way of the chosen one.
