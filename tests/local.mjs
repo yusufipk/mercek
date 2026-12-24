@@ -244,6 +244,18 @@ const stored = (page) =>
         };
       }),
   );
+/** What the Bağlantı window says about saving on a full store, and after "Tekrar dene" once there is room. */
+const retried = async (page) => {
+  const says = async () => {
+    await page.waitForFunction(() => !document.querySelector('.dialog footer .btn')?.disabled);
+    return page.locator('.report tr', { hasText: 'Proje kaydı' }).locator('td').innerText();
+  };
+  await page.locator('.topbar .btn[aria-label="Bağlantı"]').click();
+  const full = await says();
+  await refuse(page, '');
+  await page.locator('.dialog .btn', { hasText: 'Tekrar dene' }).click();
+  return `${full}, ${await says()}`;
+};
 await scene('full store', { noise: true, before: async (page, ctx) => (await page.addInitScript(refusable), await quota(page, ctx, 600_000)) }, async (page, c, ctx) => {
   const note = page.locator('.storagenote');
   await note.waitFor();
@@ -271,7 +283,8 @@ await scene('full store', { noise: true, before: async (page, ctx) => (await pag
   await page.reload();
   await page.waitForSelector('.welcome');
   check('a store that is full at the start still lists its projects', await page.locator('.recent button').first().waitFor({ timeout: 5000 }).then(() => true, () => false));
-  await refuse(page, false);
+  const rows = await retried(page);
+  check('with nothing waiting, trying again finds out that there is room', rows === 'Depo dolu, Bu tarayıcıda', rows);
   await page.reload();
   await page.locator('.recent button').nth(1).click();
   await page.waitForSelector('.strip .ver');
@@ -326,6 +339,13 @@ await scene('one project does not fit', { before: (page) => page.addInitScript(r
   const gone = await note.waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false);
   const after = Object.fromEntries((await stored(page)).projects.map((p) => [p.name, p.opacity]));
   check('it is saved as soon as there is room', gone && after.Sahil === 0.35 && after.Orman === 0.8, JSON.stringify(after));
+  await refuse(page, true);
+  await opacityOf(page).fill('65');
+  await note.waitFor({ timeout: 10000 });
+  const rows = await retried(page);
+  const written = (await stored(page)).projects.find((p) => p.name === 'Orman')?.opacity;
+  check('trying again in the connection window writes what did not fit', rows === 'Depo dolu, Bu tarayıcıda' && written === 0.65, `${rows}, stored with ${written}`);
+  await page.keyboard.press('Escape');
   await refuse(page, true);
   const at = (await projects(page)).indexOf('Sahil');
   await page.locator('.projects .proj input').nth(at).fill('Kumsal');

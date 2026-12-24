@@ -141,6 +141,21 @@ export function flushSave() {
   for (const id of pending.keys()) void store(id);
 }
 
+/** Tries now to write what did not fit. With nothing waiting, a small write tells whether there is room again. */
+export async function retrySave() {
+  if (!writeFailure.value) return;
+  const db = await open();
+  if (!db) return;
+  flushSave();
+  await writes;
+  try {
+    await tx(db, 'blobs', 'readwrite', (s) => s.put(new Blob(['ok']), '__probe'));
+  } catch (e) {
+    return writeFailed(e);
+  }
+  await wrote();
+}
+
 /** Saves after a short pause. The project is captured now, so switching projects cannot lose it. */
 export function saveProjectSoon(get: () => Project | null, delay = 800) {
   const p = get();

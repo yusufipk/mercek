@@ -9,7 +9,7 @@ import { directLoads, thumbSheet, transportState, videoPreview, type Sheet, type
 import { addImageLayer, addReference, animate, CAMERA, endFrameFrom, exportRegen, fetchFile, followUpParams, lastExport, MAX_REFS, openFile, openLibraryItem, openUrl, PACE, previewOf, regenParams, renderExport, safeName, saveFile, videoFollowUp, videoParams, videoPlan, VIDEO_DEFAULTS, type EndFrame, type LocalExport, type RegenExport, type VideoOpts } from '../app/media';
 import { canFollowUp, fitDuration, fitResolution, fitSize, imageModel, reshapes, setVideoModel, sizeLabel, VIDEO_MODELS, videoModel, videoRatio, videoRefRoom, type Format } from '../app/models';
 import { credits, refreshBalance } from '../app/ops';
-import { deleteProject, listProjects, renameProject, storage, writeFailure, type ProjectSummary } from '../app/persist';
+import { deleteProject, listProjects, renameProject, retrySave, storage, writeFailure, type ProjectSummary } from '../app/persist';
 import { dialog, doc, flatten, locked, openProject, project, runTask, startSide, strip, tasks, toast, updateProject, type Task } from '../app/store';
 import { Btn, CostButton, Dialog, Field, fmtCredits, Icon, pickFiles, Segmented, Slider, storageLoss, useElapsed } from './common';
 import { ImageModelPick } from './Panels';
@@ -786,6 +786,7 @@ export function ConnectionDialog() {
     setBusy(true);
     setHelper(null);
     setHelperError('');
+    await retrySave();
     setReport(await inspectRuntime());
     await refreshBalance();
     setName(connectorName() ?? name);
