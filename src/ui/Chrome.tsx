@@ -12,7 +12,7 @@ import {
   activeLayer, actualSize, canRedo, canUndo, children, commit, dialog, doc, fitView, goTo, layerPicks, mutate, patchLayer, peekCanvas, pickedLayers, project, redo, redrawTick,
   runTask, safely, strip, tasks, theme, toasts, toggleTheme, tool, undo, updateProject, view, viewport, zoomAt, type Tool,
 } from '../app/store';
-import { Btn, CostButton, fmtCredits, frozen, Icon, useElapsed, type QuoteReq } from './common';
+import { Btn, CostButton, fmtCredits, frozen, Icon, storageLoss, useElapsed, type QuoteReq } from './common';
 
 export function TopBar() {
   const p = project.value;
@@ -339,7 +339,7 @@ export function Status() {
 export function StorageNote() {
   if (storage.value !== 'none') return null;
   return (
-    <span class="storagenote" data-tip="Bu görünüm tarayıcı deposuna izin vermiyor. Sekme kapanınca proje gider">
+    <span class="storagenote" data-tip={storageLoss()}>
       Proje kaydedilmiyor
     </span>
   );

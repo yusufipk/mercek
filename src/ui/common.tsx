@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren, JSX } from 'preact';
 import { quoteImage, quoteVideo } from '../hf/tools';
 import { credits, PriceChanged } from '../app/ops';
+import { writeFailure } from '../app/persist';
 import { locked, toast } from '../app/store';
 
 const PATHS: Record<string, string> = {
@@ -81,6 +82,10 @@ type BtnProps = {
   kind?: 'ghost' | 'solid' | 'accent' | 'danger';
   children?: ComponentChildren;
 } & Omit<JSX.HTMLAttributes<HTMLButtonElement>, 'icon' | 'kind'> & { disabled?: boolean };
+
+/** Why projects are not being kept, for the places that say so while `storage` is 'none'. */
+export const storageLoss = () =>
+  writeFailure.value === 'full' ? 'Tarayıcı deposunda yer kalmadı' : writeFailure.value ? 'Tarayıcı deposuna yazılamadı' : 'Bu görünüm tarayıcı deposuna izin vermiyor';
 
 /** Button. `tip` and `keys` feed the shared tooltip (name plus shortcut). */
 export function Btn({ tip, keys, active, icon, kind = 'ghost', children, class: cls, ...rest }: BtnProps) {

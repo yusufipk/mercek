@@ -129,6 +129,55 @@ await scene('merging', {}, async (page) => {
   check('visible, unlocked layers still merge', (await names(page)) === 'Fotoğraf', await names(page));
 });
 
+// The browser store runs out of room and gets it back. The limit is the browser's own, set through its debugging interface.
+const quota = async (page, ctx, bytes) => {
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(BASE).origin, ...(bytes ? { quotaSize: bytes } : {}) });
+};
+// The browser remembers how much room it had for a while, so later on the writes are refused in the page instead.
+const refuse = (page, on) => page.evaluate((on) => (on ? localStorage.setItem('test.full', '1') : localStorage.removeItem('test.full')), on);
+const refusable = () => {
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (...args) {
+    if (localStorage.getItem('test.full')) throw new DOMException('refused by the test', 'QuotaExceededError');
+    return put.apply(this, args);
+  };
+};
+await scene('full store', { noise: true, before: async (page, ctx) => (await page.addInitScript(refusable), await quota(page, ctx, 600_000)) }, async (page, c, ctx) => {
+  const note = page.locator('.storagenote');
+  await note.waitFor();
+  check('a full browser store is named as the reason', /yer kalmadı/.test((await note.getAttribute('data-tip')) ?? ''), await note.getAttribute('data-tip'));
+  // The project itself is small and still fits, but its photo does not: the warning has to stay.
+  const opacity = page.locator('input[aria-label="Opaklık"]');
+  await page.keyboard.press('v');
+  await opacity.fill('60');
+  await page.waitForTimeout(2500);
+  check('the warning stays while the photo is not saved', await note.isVisible());
+  await quota(page, ctx, 0);
+  await opacity.fill('40');
+  check('the warning goes once everything is saved', await note.waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false));
+  // A change that did not fit is not forgotten when another photo is opened: it is written before the new project.
+  await refuse(page, true);
+  await opacity.fill('25');
+  await note.waitFor({ timeout: 10000 });
+  await refuse(page, false);
+  await paste(page, 300, 200);
+  await page.locator('.dialog .btn', { hasText: 'Yeni proje olarak aç' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.strip .ver').length === 1);
+  check('the warning goes after the next project is saved', await note.waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false));
+  // Full again: what is already saved must stay within reach, or no room could ever be made by deleting.
+  await refuse(page, true);
+  await page.reload();
+  await page.waitForSelector('.welcome');
+  check('a store that is full at the start still lists its projects', await page.locator('.recent button').first().waitFor({ timeout: 5000 }).then(() => true, () => false));
+  await refuse(page, false);
+  await page.reload();
+  await page.locator('.recent button').nth(1).click();
+  await page.waitForSelector('.strip .ver');
+  await page.waitForTimeout(800);
+  check('the photo and the change that did not fit at first are there after a reload', !(await page.locator('.toast.error').count()) && (await opacity.inputValue()) === '25', (await page.locator('.toast').allInnerTexts()).join(' / '));
+});
+
 await browser.close();
 console.log(failed ? `${failed} failed` : 'local work ok');
 process.exit(failed ? 1 : 0);

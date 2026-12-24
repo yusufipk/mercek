@@ -6,6 +6,31 @@ import { okUrl } from '../hf/tools';
 import type { Project, VideoItem } from './model';
 
 export const storage = signal<'checking' | 'browser' | 'none'>('checking');
+/** Set while `storage` is 'none' because a write failed: the store is out of room, or something else went wrong. */
+export const writeFailure = signal<'' | 'full' | 'failed'>('');
+
+/** Files whose write failed. They are tried again when a later write goes through. */
+const unsaved = new Map<string, Blob>();
+/** Set while the last project write is one that failed. */
+let projectBehind = false;
+
+function writeFailed(e: any) {
+  writeFailure.value = e?.name === 'QuotaExceededError' ? 'full' : 'failed';
+  storage.value = 'none';
+}
+
+/** After a write that went through: the store counts as working again once everything left behind is in. */
+function wrote() {
+  if (!writeFailure.value) return;
+  const [next] = unsaved;
+  if (next) {
+    unsaved.delete(next[0]);
+    void saveBlob(...next);
+  } else if (!projectBehind) {
+    writeFailure.value = '';
+    storage.value = 'browser';
+  }
+}
 
 let dbp: Promise<IDBDatabase | null> | null = null;
 
@@ -35,9 +60,10 @@ function open(): Promise<IDBDatabase | null> {
         const back = await tx<Blob | undefined>(db, 'blobs', 'readonly', (s) => s.get('__probe'));
         storage.value = back ? 'browser' : 'none';
         return back ? db : null;
-      } catch {
-        storage.value = 'none';
-        return null;
+      } catch (e) {
+        writeFailed(e);
+        // A store that is only full can still be read, and deleting a project makes room in it.
+        return writeFailure.value === 'full' ? db : null;
       }
     });
   }
@@ -49,7 +75,7 @@ function tx<T>(db: IDBDatabase, store: string, mode: IDBTransactionMode, fn: (s:
     const t = db.transaction(store, mode);
     const req = fn(t.objectStore(store));
     t.oncomplete = () => resolve(req.result as T);
-    t.onerror = () => reject(t.error);
+    // A failed request aborts its transaction, and only then is the reason known.
     t.onabort = () => reject(t.error);
   });
 }
@@ -63,9 +89,11 @@ export async function saveBlob(key: string, blob: Blob): Promise<boolean> {
   if (!db) return false;
   try {
     await tx(db, 'blobs', 'readwrite', (s) => s.put(blob, key));
+    wrote();
     return true;
-  } catch {
-    storage.value = 'none';
+  } catch (e) {
+    unsaved.set(key, blob);
+    writeFailed(e);
     return false;
   }
 }
@@ -93,8 +121,13 @@ function write(p: Project) {
     if (!db) return;
     try {
       await tx(db, 'projects', 'readwrite', (s) => s.put(JSON.parse(JSON.stringify(p))));
-    } catch {
-      storage.value = 'none';
+      projectBehind = false;
+      wrote();
+    } catch (e) {
+      // It goes with the next save, unless a newer one is waiting already.
+      waiting ??= p;
+      projectBehind = true;
+      writeFailed(e);
     }
   });
 }
@@ -222,6 +255,8 @@ export function renameProject(id: string, name: string) {
 
 export function deleteProject(id: string) {
   return inTurn(async () => {
+    // A save that failed earlier must not bring the project back.
+    if (waiting?.id === id) waiting = null;
     const db = await open();
     const p = await readProject(id);
     if (!db || !p) return;
@@ -232,8 +267,16 @@ export function deleteProject(id: string) {
     await new Promise<void>((resolve) => {
       const t = db.transaction(['projects', 'blobs'], 'readwrite');
       t.objectStore('projects').delete(id);
-      for (const k of keys) t.objectStore('blobs').delete(k);
-      t.oncomplete = () => resolve();
+      for (const k of keys) {
+        unsaved.delete(k);
+        t.objectStore('blobs').delete(k);
+      }
+      t.oncomplete = () => {
+        // There is room again, so a project that did not fit is written now.
+        if (projectBehind) flushSave();
+        wrote();
+        resolve();
+      };
       t.onerror = () => resolve();
       t.onabort = () => resolve();
     });

@@ -11,7 +11,7 @@ import { canFollowUp, fitDuration, fitResolution, fitSize, imageModel, reshapes,
 import { credits, refreshBalance } from '../app/ops';
 import { deleteProject, listProjects, renameProject, storage, type ProjectSummary } from '../app/persist';
 import { dialog, doc, flatten, locked, openProject, project, runTask, startSide, strip, tasks, toast, updateProject, type Task } from '../app/store';
-import { Btn, CostButton, Dialog, Field, fmtCredits, Icon, pickFiles, Segmented, Slider, useElapsed } from './common';
+import { Btn, CostButton, Dialog, Field, fmtCredits, Icon, pickFiles, Segmented, Slider, storageLoss, useElapsed } from './common';
 import { ImageModelPick } from './Panels';
 
 const close = () => (dialog.value = null);
@@ -746,7 +746,7 @@ export function ProjectsDialog() {
         </Btn>
       }
     >
-      {storage.value === 'none' && <p class="empty">Bu görünüm tarayıcı deposuna izin vermiyor, projeler yalnızca sekme açıkken durur</p>}
+      {storage.value === 'none' && <p class="empty">{storageLoss()}, değişiklikler yalnızca sekme açıkken durur</p>}
       {list && !list.length && storage.value !== 'none' && <p class="empty">Kayıtlı proje yok</p>}
       <div class="projects">
         {list?.map((s) => (
@@ -820,7 +820,7 @@ export function ConnectionDialog() {
         <tbody>
           {row('Higgsfield hesabı', c.value != null ? `${fmtCredits(c.value)} kredi` : c.state === 'loading' ? '...' : (c.error ?? 'Bağlı değil'), c.value != null ? true : c.state === 'loading' ? null : false)}
           {row('Fotoğraf aktarımı', helper ? (helper.PIL && helper.cv2 ? 'Çalışıyor' : 'Eksik araç var') : helperError || '...', helper ? !!(helper.PIL && helper.cv2) : helperError ? false : null)}
-          {row('Proje kaydı', storage.value === 'browser' ? 'Bu tarayıcıda' : storage.value === 'none' ? 'Kapalı, sekme kapanınca gider' : '...', storage.value === 'checking' ? null : storage.value === 'browser')}
+          {row('Proje kaydı', storage.value === 'browser' ? 'Bu tarayıcıda' : storage.value === 'none' ? storageLoss() : '...', storage.value === 'checking' ? null : storage.value === 'browser')}
         </tbody>
       </table>
       <details class="more" open={c.value == null && c.state !== 'loading'}>
