@@ -3,7 +3,7 @@
 // and instant; nothing in this file calls a paid tool.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { effect, untracked } from '@preact/signals';
-import { ctx2d, makeCanvas, type Canvas } from '../img/canvas';
+import { ctx2d, makeCanvas, scaled, type Canvas } from '../img/canvas';
 import { combine, emptyMask, outline, polygonMask, rectMask, strokeMask, tint, type Rect } from '../img/mask';
 import { diff, type Diff } from '../img/composite';
 import { smartSelect } from '../img/select';
@@ -27,6 +27,8 @@ type Drag =
   | { kind: 'split' };
 
 const HANDLE = 9;
+/** Longest side of the selection overlay. It is only looked at; the selection itself keeps the photo's full size. */
+const OVERLAY_SIDE = 2048;
 
 function modeFor(e: PointerEvent | MouseEvent): SelMode {
   if (e.altKey) return 'subtract';
@@ -216,11 +218,17 @@ export function Workspace() {
       const o = overlay.current;
       if (o.src !== shown || dr?.kind === 'brush') {
         o.src = shown;
-        o.tint = tint(shown, 'rgba(255,122,26,0.45)');
-        // A white line with an orange one inside it stays visible on any photo.
-        const lw = Math.max(1.5, Math.max(d.w, d.h) / 700);
-        o.halo = dr?.kind === 'brush' ? null : tint(outline(shown, lw * 2.2), '#ffffff');
-        o.edge = dr?.kind === 'brush' ? null : tint(outline(shown, lw), '#ff7a1a');
+        const k = Math.min(1, OVERLAY_SIDE / Math.max(shown.width, shown.height));
+        o.tint = tint(shown, 'rgba(255,122,26,0.45)', k, o.tint);
+        if (dr?.kind === 'brush') o.halo = o.edge = null;
+        else {
+          const small = k < 1 ? scaled(shown, shown.width * k, shown.height * k) : shown;
+          // A white line with an orange one inside it stays visible on any photo. The smaller copy always has the
+          // same size, so its line has one width too: a whole number, since the blur that widens the edge rounds down.
+          const lw = k < 1 ? 3 : Math.max(1.5, Math.max(d.w, d.h) / 700);
+          o.halo = tint(outline(small, lw * 2.2), '#ffffff');
+          o.edge = tint(outline(small, lw), '#ff7a1a');
+        }
       }
       if (o.tint) ctx.drawImage(o.tint, 0, 0, d.w, d.h);
       if (o.halo) ctx.drawImage(o.halo, 0, 0, d.w, d.h);

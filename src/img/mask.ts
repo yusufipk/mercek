@@ -294,14 +294,17 @@ export function outline(mask: Canvas, width: number): Canvas {
   return out;
 }
 
-/** The mask filled with one colour, for the on-canvas overlay. */
-export function tint(mask: Canvas, color: string): Canvas {
-  const out = makeCanvas(mask.width, mask.height);
+/** The mask filled with one colour, for the on-canvas overlay. `reuse` is drawn over when it has the right size. */
+export function tint(mask: Canvas, color: string, scale = 1, reuse: Canvas | null = null): Canvas {
+  const w = Math.max(1, Math.round(mask.width * scale));
+  const h = Math.max(1, Math.round(mask.height * scale));
+  const out = reuse?.width === w && reuse.height === h ? reuse : makeCanvas(w, h);
   const ctx = ctx2d(out);
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(mask, 0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-in';
   ctx.fillStyle = color;
-  ctx.fillRect(0, 0, out.width, out.height);
-  ctx.globalCompositeOperation = 'destination-in';
-  ctx.drawImage(mask, 0, 0);
+  ctx.fillRect(0, 0, w, h);
   return out;
 }
 

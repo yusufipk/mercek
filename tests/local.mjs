@@ -178,6 +178,26 @@ await scene('full store', { noise: true, before: async (page, ctx) => (await pag
   check('the photo and the change that did not fit at first are there after a reload', !(await page.locator('.toast.error').count()) && (await opacity.inputValue()) === '25', (await page.locator('.toast').allInnerTexts()).join(' / '));
 });
 
+await scene('brush on a large photo', { w: 4096, h: 2304 }, async (page, c) => {
+  await page.keyboard.press('b');
+  await page.mouse.move(c.x - 150, c.y);
+  await page.mouse.down();
+  // Every canvas made from here on, so the ones a stroke needs per frame are counted.
+  await page.evaluate(() => {
+    window.__made = 0;
+    const make = document.createElement.bind(document);
+    document.createElement = (tag, ...rest) => (String(tag).toLowerCase() === 'canvas' && window.__made++, make(tag, ...rest));
+  });
+  for (let i = 1; i <= 30; i++) {
+    await page.mouse.move(c.x - 150 + i * 10, c.y);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+  }
+  const made = await page.evaluate(() => window.__made);
+  check('a brush stroke draws its overlay into one canvas', made <= 2, `${made} canvases for 30 moves`);
+  await page.mouse.up();
+  await page.locator('h3', { hasText: 'Seçili alan' }).waitFor();
+});
+
 await browser.close();
 console.log(failed ? `${failed} failed` : 'local work ok');
 process.exit(failed ? 1 : 0);
