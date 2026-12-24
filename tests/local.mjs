@@ -177,11 +177,16 @@ const quota = async (page, ctx, bytes) => {
 const refuse = (page, what) => page.evaluate((what) => (what ? localStorage.setItem('test.full', what) : localStorage.removeItem('test.full')), what);
 const refusable = () => {
   const put = IDBObjectStore.prototype.put;
+  const refused = new WeakMap();
   IDBObjectStore.prototype.put = function (...args) {
     const full = localStorage.getItem('test.full');
-    if (full && (full === 'true' || args[0]?.name === full)) throw new DOMException('refused by the test', 'QuotaExceededError');
-    return put.apply(this, args);
+    if (!full || (full !== 'true' && args[0]?.name !== full)) return put.apply(this, args);
+    refused.set(this.transaction, new DOMException('refused by the test', 'QuotaExceededError'));
+    throw refused.get(this.transaction);
   };
+  // As with a store that is really full, the transaction knows the reason.
+  const error = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'error').get;
+  Object.defineProperty(IDBTransaction.prototype, 'error', { get() { return refused.get(this) ?? error.call(this); } });
 };
 const stored = (page) =>
   page.evaluate(
@@ -288,11 +293,12 @@ await scene('one project does not fit', { before: (page) => page.addInitScript(r
   await page.waitForTimeout(500);
   await page.keyboard.press('Escape');
   check('a new name given on a full store is not lost', (await projects(page)).includes('Kumsal') && (await note.isVisible()));
+  check('and the reason stays the real one', /yer kalmadı/.test((await note.getAttribute('data-tip')) ?? ''), await note.getAttribute('data-tip'));
   await page.keyboard.press('Escape');
   await refuse(page, '');
   await opacityOf(page).fill('90');
   await note.waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
-  check('and is written later', (await stored(page)).projects.map((p) => p.name).sort().join() === 'Kumsal,Orman', (await stored(page)).projects.map((p) => p.name).join());
+  check('the new name is written later', (await stored(page)).projects.map((p) => p.name).sort().join() === 'Kumsal,Orman', (await stored(page)).projects.map((p) => p.name).join());
 });
 
 await scene('deleting a project that did not fit', { before: (page) => page.addInitScript(refusable) }, async (page) => {
